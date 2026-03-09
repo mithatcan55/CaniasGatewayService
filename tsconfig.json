@@ -1,0 +1,47 @@
+{
+  "compilerOptions": {
+    /* Hedef JavaScript versiyonu - ES2022 modern tarayıcılar ve Node.js 18+ için uygundur */
+    "target": "ES2022",
+
+    /* Modül sistemi - Node.js'in ES Modules desteğini kullanıyoruz */
+    "module": "ES2022",
+    "moduleResolution": "node",
+
+    /* Derlenen JavaScript dosyalarının çıkacağı klasör */
+    "outDir": "./dist",
+
+    /* Kaynak kodun bulunduğu klasör */
+    "rootDir": "./src",
+
+    /* Katı tip kontrolü - hataları yakalar */
+    "strict": true,
+
+    /* JSON dosyalarını import edebilmemizi sağlar */
+    "resolveJsonModule": true,
+
+    /* ES Modules ile CommonJS uyumluluğu */
+    "esModuleInterop": true,
+
+    /* Her dosyayı bağımsız modül olarak derle */
+    "isolatedModules": true,
+
+    /* Kullanılmayan değişkenlerde hata ver */
+    "noUnusedLocals": false,
+
+    /* Kullanılmayan parametrelerde hata ver */
+    "noUnusedParameters": false,
+
+    /* Decorator desteği (gelecekte lazım olabilir) */
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+
+    /* Kaynak haritaları - hata ayıklama için */
+    "sourceMap": true,
+
+    /* Prisma ve diğer kütüphaneler için gerekli */
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,35 @@
+# Bağımlılıklar
+node_modules/
+
+# Derleme çıktısı
+dist/
+
+# Ortam değişkenleri (GİZLİ BİLGİLER)
+.env
+
+# SQLite veritabanı dosyaları
+*.db
+*.db-journal
+
+# Prisma
+prisma/*.db
+prisma/*.db-journal
+
+# Yüklenen dosyalar
+uploads/*.xlsx
+!uploads/templates/
+
+# IDE
+.vscode/
+.idea/
+
+# İşletim sistemi dosyaları
+.DS_Store
+Thumbs.db
+
+# Log dosyaları
+logs/
+*.log
+
+# Claude Code
+.claude/

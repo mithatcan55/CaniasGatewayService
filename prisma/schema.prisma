@@ -1,0 +1,348 @@
+// ============================================================
+// CANIAS GATEWAY SERVICE - VERİTABANI ŞEMASI
+// ============================================================
+// Bu şema SQLite veritabanı için Prisma ORM tarafından kullanılır.
+// Canias ERP veritabanı ile HİÇBİR İLGİSİ YOKTUR.
+// Burada sadece: Kullanıcılar, Roller, Servis Tanımları, Loglar tutulur.
+// ============================================================
+
+// Prisma istemcisi oluşturma ayarları
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Veritabanı bağlantısı - SQLite (dosya tabanlı, hafif)
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// KULLANICI YÖNETİMİ
+// ============================================================
+
+// Kullanıcı tablosu
+// Her developer'ın sisteme giriş yapabilmesi için bir hesabı olmalı
+// Kullanıcılar SADECE yetkili kişi (admin) tarafından oluşturulur.
+// Public kayıt (register) YOKTUR.
+model User {
+  id        String   @id @default(uuid()) // Benzersiz kimlik (UUID formatında)
+  userCode  String   @unique              // Kullanıcı kodu (giriş için kullanılır, örn: "mcan", "adev")
+  email     String?                       // E-posta adresi (opsiyonel, bilgi amaçlı)
+  password  String                        // Şifre (bcrypt ile hash'lenmiş hali saklanır)
+  fullName  String                        // Ad Soyad
+  isActive  Boolean  @default(true)       // Hesap aktif mi? (false ise giriş yapamaz)
+  createdAt DateTime @default(now())      // Hesap oluşturulma tarihi
+  updatedAt DateTime @updatedAt           // Son güncelleme tarihi
+
+  // İlişkiler (Relations)
+  // Bir kullanıcının birden fazla rolü olabilir (Many-to-Many ilişki)
+  userRoles    UserRole[]
+  // Kullanıcının oluşturduğu servisler
+  services     ServiceDefinition[] @relation("CreatedByUser")
+  // Kullanıcının çalıştırdığı log kayıtları
+  executionLogs ExecutionLog[]
+}
+
+// Rol tablosu
+// Roller yetkileri gruplar: "Admin", "Viewer", "Editor" gibi
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique              // Rol adı: "admin", "developer", "viewer"
+  description String?                       // Açıklama: "Tam yetkili yönetici"
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // İlişkiler
+  userRoles       UserRole[]         // Bu role sahip kullanıcılar
+  rolePermissions RolePermission[]   // Bu role atanan yetkiler
+}
+
+// Yetki (Permission) tablosu
+// En küçük yetki birimi: "service:create", "service:execute", "user:delete" gibi
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique              // Yetki kodu: "service:create", "service:execute"
+  name        String                        // Görünen ad: "Servis Oluşturma"
+  group       String                        // Grup: "service", "user", "system"
+  description String?                       // Açıklama
+  createdAt   DateTime @default(now())
+
+  // İlişkiler
+  rolePermissions RolePermission[]
+}
+
+// Kullanıcı-Rol ara tablosu (Many-to-Many)
+// Bir kullanıcının birden fazla rolü olabilir
+// Bir rolde birden fazla kullanıcı olabilir
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId]) // Aynı kullanıcıya aynı rol iki kez atanamaz
+}
+
+// Rol-Yetki ara tablosu (Many-to-Many)
+// Bir rolde birden fazla yetki olabilir
+// Bir yetki birden fazla rolde olabilir
+model RolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId]) // Aynı yetkiyi aynı role iki kez atayamazsın
+}
+
+// ============================================================
+// DİNAMİK SERVİS TANIMLARI
+// ============================================================
+
+// Servis Tanımı
+// Editörden oluşturulan her "servis" bu tabloda bir kayıttır
+// Örnek: "acik-siparisler" servisi, SQL + iş mantığı kodunu içerir
+model ServiceDefinition {
+  id          String   @id @default(uuid())
+  name        String                        // Servis adı: "Açık Siparişler Raporu"
+  endpoint    String   @unique              // Benzersiz endpoint: "acik-siparisler"
+  description String?                       // Açıklama
+
+  // SQL sorgusu - Canias veritabanına atılacak SELECT sorgusu
+  sqlQuery    String                        // SQL kodu (sadece SELECT izin verilir)
+
+  // İş mantığı kodu - JavaScript olarak sandbox'ta çalışır
+  // null ise sadece SQL sonucu döner, dönüşüm yapılmaz
+  businessLogic String?                     // JavaScript kodu
+
+  // Kolon eşleme - SQL sonuç sütunlarından hangilerinin servise dahil edileceği
+  // JSON formatında: [{"sqlColumn": "MATERIAL", "outputName": "malzemeKodu", "label": "Malzeme Kodu"}]
+  columnMapping String?                     // JSON string
+
+  // Excel şablon ayarları
+  excelTemplateId String?                   // Bağlı Excel şablonunun ID'si
+  excelStartRow   Int?                      // Verinin başlayacağı satır numarası
+  excelColumnMapping String?                // Excel kolon eşleme (JSON)
+
+  // Durum ve meta bilgiler
+  isActive    Boolean  @default(true)       // Servis aktif mi?
+  isPublic    Boolean  @default(false)      // Auth olmadan erişilebilir mi?
+  method      String   @default("GET")      // HTTP metodu: GET, POST
+  timeout     Int      @default(30000)      // Zaman aşımı (ms)
+
+  // Versiyon takibi
+  version     Int      @default(1)          // Her düzenlemede artar
+
+  createdById String                        // Oluşturan kullanıcı
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // İlişkiler
+  createdBy     User           @relation("CreatedByUser", fields: [createdById], references: [id])
+  excelTemplate ExcelTemplate? @relation(fields: [excelTemplateId], references: [id])
+  executionLogs ExecutionLog[]
+  versions      ServiceVersion[]
+}
+
+// Servis Versiyon Geçmişi
+// Her düzenleme eski versiyonu bu tabloya kaydeder
+// Böylece "geri al" yapılabilir
+model ServiceVersion {
+  id            String   @id @default(uuid())
+  serviceId     String
+  version       Int                         // Versiyon numarası
+  sqlQuery      String                      // O versiyondaki SQL
+  businessLogic String?                     // O versiyondaki iş mantığı
+  columnMapping String?                     // O versiyondaki kolon eşleme
+  changeNote    String?                     // Değişiklik notu
+  createdAt     DateTime @default(now())
+
+  service ServiceDefinition @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+}
+
+// Excel Şablon
+// Sisteme yüklenen Excel şablonlarını tutar
+model ExcelTemplate {
+  id          String   @id @default(uuid())
+  name        String                        // Şablon adı: "Açık Sipariş Şablonu"
+  filename    String                        // Dosya adı: "acik-siparis-template.xlsx"
+  filePath    String                        // Dosya yolu: "uploads/templates/xxx.xlsx"
+  sheetName   String   @default("data")     // Verinin yazılacağı sayfa adı
+  startRow    Int      @default(2)          // Verinin başlayacağı satır
+  columns     String?                       // Kolon tanımları (JSON)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  services ServiceDefinition[]
+}
+
+// ============================================================
+// LOG VE İZLEME
+// ============================================================
+
+// Çalıştırma Logu
+// Her servis çağrısı burada loglanır
+model ExecutionLog {
+  id          String   @id @default(uuid())
+  serviceId   String?                       // Hangi servis çalıştırıldı
+  userId      String?                       // Kim çalıştırdı
+  endpoint    String                        // Endpoint: "/api/gateway/acik-siparisler"
+  method      String                        // HTTP metodu: GET, POST
+  statusCode  Int                           // HTTP durum kodu: 200, 500
+  duration    Int                           // Süre (ms)
+
+  // İstek ve yanıt bilgileri
+  requestParams  String?                    // Query parametreleri (JSON)
+  requestBody    String?                    // İstek gövdesi (JSON)
+  responseSize   Int?                       // Yanıt boyutu (byte)
+  rowCount       Int?                       // Dönen satır sayısı
+
+  // Hata bilgileri
+  errorMessage   String?                    // Hata mesajı (varsa)
+  errorStack     String?                    // Hata stack trace (varsa)
+
+  // İstemci bilgileri
+  ipAddress      String?                    // İstek yapanın IP adresi
+  userAgent      String?                    // Tarayıcı/uygulama bilgisi
+
+  createdAt   DateTime @default(now())
+
+  // İlişkiler
+  service ServiceDefinition? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  user    User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// Sistem Logu
+// Genel sistem olayları: başlatma, kapatma, hata, uyarı
+model SystemLog {
+  id        String   @id @default(uuid())
+  level     String                          // Log seviyesi: "info", "warn", "error", "debug"
+  message   String                          // Log mesajı
+  context   String?                         // Kontekst: "auth", "executor", "database"
+  metadata  String?                         // Ek bilgi (JSON)
+  createdAt DateTime @default(now())
+}
+
+// ============================================================
+// DENETİM GÜNLÜĞÜ (AUDIT LOG)
+// ============================================================
+//
+// Her veri değişikliğini (ekleme, güncelleme, silme) kaydeder.
+// Kim, ne zaman, neyi, nasıl değiştirdi sorusuna cevap verir.
+//
+// ÖRNEK KAYITLAR:
+// ───────────────
+// 1. Kullanıcı oluşturma:
+//    action=CREATE, entity=User, entityId=abc, changes=[{field:"userCode", old:null, new:"mcan"}]
+//
+// 2. Rol güncelleme:
+//    action=UPDATE, entity=Role, entityId=xyz, changes=[{field:"name", old:"dev", new:"developer"}]
+//
+// 3. Servis silme:
+//    action=DELETE, entity=ServiceDefinition, entityId=def, changes=[{field:"*", old:"{...tüm veri...}", new:null}]
+//
+model AuditLog {
+  id          String   @id @default(uuid())
+
+  // ─── İZLEME BİLGİSİ (TRACE) ───
+  // Trace ID: Her HTTP isteğine atanan benzersiz takip numarası
+  // Bir isteğin tüm adımlarını (auth → işlem → log) birleştirmek için kullanılır
+  // Örnek: "trc_a1b2c3d4e5f6g7h8"
+  traceId     String?                       // İstek takip numarası
+
+  // ─── KİM YAPTI? ───
+  userId      String?                       // İşlemi yapan kullanıcının benzersiz ID'si (UUID)
+  userCode    String?                       // Kullanıcı kodu (hızlı kimlik tespiti için: "admin", "mcan")
+
+  // ─── NE YAPTI? ───
+  // İşlem türleri:
+  //   CREATE       → Yeni kayıt oluşturma (kullanıcı, rol, servis)
+  //   UPDATE       → Mevcut kayıt güncelleme
+  //   DELETE       → Kayıt silme (soft delete dahil)
+  //   LOGIN        → Sisteme giriş
+  //   LOGIN_FAILED → Başarısız giriş denemesi (güvenlik izleme için)
+  //   LOGOUT       → Sistemden çıkış
+  //   STATUS_CHANGE→ Aktif/Pasif durum değişikliği
+  //   PERMISSION_CHANGE → Yetki değişikliği
+  action      String                        // İşlem türü
+
+  // ─── NEYE YAPTI? ───
+  entity      String                        // Etkilenen tablo/model adı: "User", "Role", "ServiceDefinition"
+  entityId    String?                       // Etkilenen kaydın benzersiz ID'si
+
+  // ─── DETAY: HANGİ ALANLAR DEĞİŞTİ? ───
+  // JSON formatında değişiklik listesi:
+  //   [
+  //     {"field": "fullName",  "oldValue": "Ali Veli", "newValue": "Ali Can"},
+  //     {"field": "isActive",  "oldValue": true,       "newValue": false},
+  //     {"field": "email",     "oldValue": null,        "newValue": "ali@aygun.com"}
+  //   ]
+  //
+  // CREATE işleminde: oldValue = null, newValue = yeni değer
+  // UPDATE işleminde: sadece DEĞİŞEN alanlar listelenir
+  // DELETE işleminde: oldValue = eski değer, newValue = null
+  changes     String?                       // JSON string
+
+  // ─── İSTEMCİ BİLGİLERİ (CLIENT INFO) ───
+  // Bu bilgiler güvenlik analizi ve saldırı tespiti için kritiktir
+  //
+  // IP Adresi: İnternet üzerindeki her cihazın benzersiz adresi
+  //   Yerel ağ: "192.168.1.5", İnternet: "85.103.44.22"
+  //   Proxy/CDN arkasında: X-Forwarded-For header'ından alınır
+  ipAddress   String?                       // İstek yapanın IP adresi
+
+  // User Agent: Tarayıcı ve işletim sistemi bilgisi
+  //   Örnek: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0"
+  //   Bu string'den çıkarılabilecek bilgiler:
+  //     - Tarayıcı: Chrome 120
+  //     - İşletim sistemi: Windows 10 64-bit
+  //     - Rendering motoru: WebKit (Blink)
+  userAgent   String?                       // Tam user agent string'i
+
+  // ─── HTTP İSTEK BİLGİLERİ ───
+  // Hangi endpoint'e, hangi metodla istek atıldı?
+  //   method: "POST"
+  //   path: "/api/users/abc-123"
+  //   Güvenlik: Yetkisiz endpoint erişim denemeleri burada görülür
+  method      String?                       // HTTP metodu: GET, POST, PUT, DELETE
+  path        String?                       // İstek yapılan URL path'i
+
+  // ─── AÇIKLAMA ───
+  description String?                       // İnsan tarafından okunabilir açıklama
+                                            // Örnek: "Admin kullanıcı 'mcan' hesabını oluşturdu"
+
+  // ─── ZAMAN DAMGASI ───
+  createdAt   DateTime @default(now())      // İşlemin gerçekleştiği an (UTC)
+
+  // ─── VERİTABANI İNDEKSLERİ ───
+  //
+  // İndeks nedir?
+  // ──────────────
+  // Bir kitabın arkasındaki "dizin" (index) gibi düşün:
+  //   Dizin olmadan: "kalp" kelimesini bulmak için tüm kitabı oku (yavaş!)
+  //   Dizin ile: "kalp → sayfa 45, 128, 203" → direkt sayfaya git (hızlı!)
+  //
+  // Veritabanında da aynı mantık:
+  //   İndeks olmadan: 100.000 log kaydında "admin" aramak → tüm tabloyu tara
+  //   İndeks ile: "admin" → direkt ilgili satırlara git
+  //
+  // HANGİ ALANLARA İNDEKS?
+  //   Sık sorgulanan + WHERE koşulunda kullanılan alanlara indeks koyarız.
+  //   Frontend'de "filtrele" butonu olan her alan = potansiyel indeks adayı.
+
+  @@index([traceId])                        // "trc_abc123 ID'li istek neler yaptı?"
+  @@index([entity, entityId])               // "User tablosundaki abc ID'li kayıt ne değişiklik geçirdi?"
+  @@index([userId])                         // "admin kullanıcısı neler yaptı?"
+  @@index([userCode])                       // "mcan kullanıcı kodu ile yapılan işlemler"
+  @@index([action])                         // Tüm "DELETE" işlemlerini listele
+  @@index([createdAt])                      // Son 24 saatteki / tarih aralığındaki değişiklikler
+  @@index([ipAddress])                      // Belirli IP'den gelen tüm işlemler (güvenlik analizi)
+}
